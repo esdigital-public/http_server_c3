@@ -95,3 +95,25 @@ fn void probe_a_body_sized_request_never_opens_a_block_beyond_the_arena() @test
 	assert(backing.total_allocation_count() == 1, "only the arena block itself ever reaches the backing allocator");
 	assert(backing.allocation_count() == 0, "the arena block returns to the backing allocator when the thread ends");
 }
+
+fn void thePendingBufferReleasesLargeCapacityAndKeepsPipelining() @test
+{
+	@pool()
+	{
+		DString request_text = dstring::temp();
+		request_text.append("POST /large HTTP/1.1\r\nHost: localhost\r\nContent-Length: 16384\r\n\r\n");
+		for (int index = 0; index < 16384; index += 1)
+		{
+			request_text.append_char('x');
+		}
+		request_text.append("GET /next HTTP/1.1\r\nHost: localhost\r\n\r\n");
+		CannedRequestBytes canned = { .bytes = request_text.str_view() };
+		RequestReader* reader = create_the_request_reader(&canned, &serve_the_canned_request_bytes, null);
+		defer dispose_the_request_reader(reader);
+		Request* first = read_the_request(reader, 2 * 1024 * 1024) ?? null;
+		assert(first != null, "the large request is read");
+		Request* second = read_the_request(reader, 2 * 1024 * 1024) ?? null;
+		assert(second != null && second.target_path == "/next", "the pipelined request survives the buffer shrink");
+		assert(reader.pending_buffer.capacity <= REQUEST_READ_SCRATCH_BYTE_COUNT, "the large pending capacity is released");
+	};
+}

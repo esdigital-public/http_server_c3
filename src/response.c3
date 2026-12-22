@@ -203,7 +203,7 @@ fn String SecurityHeader.line(self)
 const AsciiCharset RESPONSE_OWS_SET = ascii::@create_set(" \t");
 
 alias CachedBodyReleaseFn = fn void(CachedBody* cached_body);
-alias ErrorRendererFn = fn String(String message);
+alias ErrorRendererFn = fn String(Allocator arena, String message);
 
 struct HttpResponse
 {
@@ -215,6 +215,7 @@ struct HttpResponse
 	CachedBodyReleaseFn release_the_cached_body;
 	ErrorRendererFn error_renderer;
 	bool has_unwritable_header;
+	Allocator arena;
 }
 
 fn HttpResponse* create_the_response()
@@ -228,6 +229,7 @@ fn HttpResponse* create_the_response()
 	response.release_the_cached_body = null;
 	response.error_renderer = null;
 	response.has_unwritable_header = false;
+	response.arena = tmem;
 	return response;
 }
 
@@ -489,7 +491,7 @@ fn void write_error_to_the_response(HttpResponse* response, ErrorModel* error)
 	}
 	if (response.error_renderer != null)
 	{
-		response.body_buffer.append(response.error_renderer(error.message));
+		response.body_buffer.append(response.error_renderer(response.arena, error.message));
 		write_the_header_to_the_response(response, RESPONSE_HEADER_CONTENT_TYPE, RESPONSE_CONTENT_TYPE_PLAIN_JSON_TEXT);
 		return;
 	}

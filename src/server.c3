@@ -398,6 +398,7 @@ fn bool serve_one_request(Server* server, TcpSocket* socket, Request* request, S
     Clock started_at = clock::now();
     HttpResponse* response = create_the_response();
     response.error_renderer = server.configuration.error_renderer;
+    response.arena = request.arena;
     String request_identity = create_the_request_id(tmem);
     write_the_header_to_the_response(response, HTTP_REQUEST_NUMBER_HEADER, request_identity);
     route_the_request(server, request, response, peer_address);
@@ -441,49 +442,58 @@ fn void recycle_the_thread_arena() @private
 
 fn void serve_the_connection(Server* server, TcpSocket* socket) @private
 {
-    @pool()
+    open_the_thread_arena(&the_page_backing_allocator);
+    String peer_address = "";
+    if (try peer_addr = socket.peer_address())
     {
-        String peer_address = "";
-        if (try peer_addr = socket.peer_address())
+        peer_address = peer_addr.to_string(mem);
+    }
+    recycle_the_thread_arena();
+
+    RequestReader* reader = create_the_request_reader(socket, &read_the_socket_bytes, &write_the_socket_bytes);
+    if (reader == null)
+    {
+        if (peer_address.len > 0)
         {
-            peer_address = peer_addr.to_tstring();
+            peer_address.free(mem);
         }
-        RequestReader* reader = create_the_request_reader(socket, &read_the_socket_bytes, &write_the_socket_bytes);
-        if (reader == null)
-        {
-            (void)socket.close();
-            return;
-        }
-        DString head_buffer;
-        head_buffer.init(mem);
-        defer head_buffer.free();
-        bool keep_serving = true;
-        while (keep_serving)
-        {
-            @pool()
-            {
-                if (try request = read_the_configured_request(reader, &server.configuration))
-                {
-                    server.open_request_count.add(1);
-                    keep_serving = serve_one_request(server, socket, request, peer_address, &head_buffer);
-                    server.open_request_count.sub(1);
-                }
-                else
-                {
-                    if (reader.last_refusal_kind != RequestRefusalKind.NONE)
-                    {
-                        HttpResponse* error_response = create_the_response();
-                        write_the_read_refusal_response(error_response, reader);
-                        send_the_response_to_the_client(error_response, socket, server.is_development);
-                        dispose_the_response(error_response);
-                    }
-                    keep_serving = false;
-                }
-            };
-        }
-        dispose_the_request_reader(reader);
         (void)socket.close();
-    };
+        return;
+    }
+    bool keep_serving = true;
+    while (keep_serving)
+    {
+        open_the_thread_arena(&the_page_backing_allocator);
+        @pool()
+        {
+            DString head_buffer;
+            head_buffer.init(tmem);
+            if (try request = read_the_configured_request(reader, &server.configuration))
+            {
+                server.open_request_count.add(1);
+                keep_serving = serve_one_request(server, socket, request, peer_address, &head_buffer);
+                server.open_request_count.sub(1);
+            }
+            else
+            {
+                if (reader.last_refusal_kind != RequestRefusalKind.NONE)
+                {
+                    HttpResponse* error_response = create_the_response();
+                    write_the_read_refusal_response(error_response, reader);
+                    send_the_response_to_the_client(error_response, socket, server.is_development);
+                    dispose_the_response(error_response);
+                }
+                keep_serving = false;
+            }
+        };
+        recycle_the_thread_arena();
+    }
+    dispose_the_request_reader(reader);
+    if (peer_address.len > 0)
+    {
+        peer_address.free(mem);
+    }
+    (void)socket.close();
 }
 
 
@@ -598,12 +608,11 @@ fn void run_the_connection_task(void* context) @private
 {
     ConnectionTask* connection_task = (ConnectionTask*)context;
     NativeSocket socket_descriptor = connection_task.socket.sock;
-    open_the_thread_arena(&the_page_backing_allocator);
     take_note_of_the_active_socket(connection_task.server, socket_descriptor);
     serve_the_connection(connection_task.server, &connection_task.socket);
+    recycle_the_thread_arena();
     forget_the_active_socket(connection_task.server, socket_descriptor);
     mem::free(connection_task);
-    recycle_the_thread_arena();
 }
 
 fn void take_the_termination_signal(CInt signal_number) @private

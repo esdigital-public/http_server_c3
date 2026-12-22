@@ -57,8 +57,9 @@ fn void writesTheNeutralErrorResponses() @test
 	};
 }
 
-fn String render_the_configured_error_for_the_test(String message)
+fn String render_the_configured_error_for_the_test(Allocator arena, String message)
 {
+    (void)arena;
     return message;
 }
 

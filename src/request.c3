@@ -238,23 +238,43 @@ fn bool refill_until_the_buffer_holds(RequestReader* reader, sz needed_byte_coun
 	return true;
 }
 
+fn void shrink_the_pending_buffer(RequestReader* reader) @private
+{
+    if (reader.pending_buffer.capacity <= REQUEST_READ_SCRATCH_BYTE_COUNT)
+    {
+        return;
+    }
+    Allocator pending_allocator = reader.pending_buffer.allocator;
+    sz kept_byte_count = reader.pending_buffer.len();
+    List{char} replacement;
+    replacement.init(pending_allocator, kept_byte_count);
+    if (kept_byte_count > 0)
+    {
+        replacement.push_all(reader.pending_buffer.array_view());
+    }
+    reader.pending_buffer.free();
+    reader.pending_buffer = replacement;
+}
+
 fn void drop_the_consumed_bytes(RequestReader* reader) @private
 {
-	if (reader.consumed_byte_count == 0)
-	{
-		return;
-	}
-	sz kept_byte_count = (sz)reader.pending_buffer.len() - reader.consumed_byte_count;
-	if (kept_byte_count == 0)
-	{
-		reader.pending_buffer.clear();
-		reader.consumed_byte_count = 0;
-		return;
-	}
-	char[] pending_view = reader.pending_buffer.array_view();
-	mem::move(pending_view[..kept_byte_count], pending_view[reader.consumed_byte_count..], kept_byte_count);
-	reader.pending_buffer.size = kept_byte_count;
-	reader.consumed_byte_count = 0;
+    if (reader.consumed_byte_count == 0)
+    {
+        return;
+    }
+    sz kept_byte_count = (sz)reader.pending_buffer.len() - reader.consumed_byte_count;
+    if (kept_byte_count == 0)
+    {
+        reader.pending_buffer.clear();
+        reader.consumed_byte_count = 0;
+        shrink_the_pending_buffer(reader);
+        return;
+    }
+    char[] pending_view = reader.pending_buffer.array_view();
+    mem::move(pending_view[..kept_byte_count], pending_view[reader.consumed_byte_count..], kept_byte_count);
+    reader.pending_buffer.size = kept_byte_count;
+    reader.consumed_byte_count = 0;
+    shrink_the_pending_buffer(reader);
 }
 
 
